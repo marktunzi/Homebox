@@ -14,8 +14,9 @@ HomeBox bestaat uit twee Mac-apps (in de map `dist/`):
 2. Kies **Choose a folder and start**: de map waarin HomeBox alles bewaart.
 3. Zet *Open HomeBox Server when this Mac starts* aan en houd de Mac mini wakker.
 4. Open **HomeBox.app** op je andere Mac. Thuis vindt hij de server vanzelf. Kies
-   **Create an account** en kies een gebruikersnaam en wachtwoord. Het eerste account
-   wordt eigenaar. Anderen keur je goed in de server-app (of in HomeBox → Preferences).
+   **Create an account**, kies een gebruikersnaam en wachtwoord, en typ de **setup code**
+   uit de server-app. Alleen met die code kun je het eerste account (de eigenaar)
+   maken. Anderen keur je goed in de server-app (of in HomeBox → Preferences).
 5. Onderweg werkt alles op dezelfde manier. Op een nieuw apparaat buiten de deur
    typ je de **Server ID** (Copy Server ID in de server-app) en log je in.
 

@@ -53,6 +53,7 @@ struct SignInForm {
     username: String,
     password: String,
     repeat: String,
+    setup_code: String,
     register: bool,
     busy: bool,
     message: Option<(String, bool)>,
@@ -203,9 +204,6 @@ impl App {
                 }
                 Work::Found(v) => {
                     self.searching = false;
-                    if self.signin.address.trim().is_empty() && v.len() == 1 {
-                        self.signin.address = v[0].node.clone();
-                    }
                     self.found = v;
                 }
                 Work::Auth(r) => {
@@ -1052,7 +1050,7 @@ impl App {
         f.busy = true;
         let address = f.address.trim().to_string();
         let register = f.register;
-        let creds = Credentials { username, password: f.password.clone(), device: self.settings.device_name.clone() };
+        let creds = Credentials { username, password: f.password.clone(), device: self.settings.device_name.clone(), setup_code: f.setup_code.trim().to_string() };
         let tx = self.work_tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -1188,7 +1186,10 @@ impl App {
                     if !self.found.is_empty() {
                         for found in self.found.clone() {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(format!("● {} found on this network", found.name)).apple(12.0).color(SUCCESS));
+                                let id = &found.node;
+                                let short = format!("{}…{}", &id[..6.min(id.len())], &id[id.len().saturating_sub(4)..]);
+                                ui.label(RichText::new(format!("● {} ({short}) found on this network", found.name)).apple(12.0).color(SUCCESS))
+                                    .on_hover_text("Check that this ID matches the one in the HomeBox Server app before you sign in.");
                                 if f.address.trim() != found.node && ui.small_button("Use").clicked() {
                                     f.address = found.node.clone();
                                 }
@@ -1210,6 +1211,7 @@ impl App {
                     submit |= input(ui, "Password", &mut f.password, "", true);
                     if f.register {
                         submit |= input(ui, "Repeat password", &mut f.repeat, "", true);
+                        submit |= input(ui, "Setup code (only for a brand-new server)", &mut f.setup_code, "shown in the HomeBox Server app", false);
                     }
                     ui.add_space(4.0);
                     let label = match (f.busy, f.register) {

@@ -119,6 +119,30 @@ pub struct Credentials {
     pub password: String,
     #[serde(default)]
     pub device: String,
+    /// Needed only for the very first account (the owner): shown in the server app.
+    #[serde(default)]
+    pub setup_code: String,
+}
+
+/// The one-time code that proves the first account is made by whoever runs the
+/// server (shown in the server app and by `homebox-server setup-code`).
+pub fn setup_code(data: &Path) -> String {
+    let p = data.join("setup.code");
+    if let Ok(c) = std::fs::read_to_string(&p) {
+        if !c.trim().is_empty() {
+            return c.trim().to_string();
+        }
+    }
+    const CH: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let code: String = (0..8).map(|i| if i == 4 { '-' } else { CH[rand::random_range(0..CH.len())] as char }).collect();
+    let _ = std::fs::create_dir_all(data);
+    let _ = std::fs::write(&p, &code);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+    }
+    code
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -339,6 +363,9 @@ pub fn remove_user(data: &Path, name: &str) -> bool {
     a.users.retain(|u| u.name != name || u.owner);
     a.tokens.retain(|t| t.user != name || a.users.iter().any(|u| u.name == name));
     save_accounts(data, &a);
+    let mut links: Vec<Link> = read_json(&data.join("links.json"));
+    links.iter_mut().filter(|l| l.user == name).for_each(|l| l.revoked = true);
+    let _ = write_json(&data.join("links.json"), &links);
     before != a.users.len()
 }
 
@@ -718,11 +745,22 @@ async fn auth_register(State(s): St, Json(c): Json<Credentials>) -> Response {
     if c.password.chars().count() < MIN_PASSWORD {
         return jerr(StatusCode::BAD_REQUEST, &format!("The password needs at least {MIN_PASSWORD} characters"));
     }
-    let (taken, first, waiting) = s
+    let (taken, empty, waiting) = s
         .accounts
         .lock()
         .map(|a| (a.users.iter().any(|u| u.name == name), a.users.is_empty(), a.users.iter().filter(|u| !u.approved).count()))
         .unwrap_or((true, false, 0));
+    if empty {
+        let want = setup_code(&s.data);
+        let got = c.setup_code.trim().to_uppercase();
+        if got.is_empty() {
+            return jerr(StatusCode::FORBIDDEN, "This is a new server: type the setup code shown in the HomeBox Server app to create the owner account");
+        }
+        if got != want {
+            Stats::add(&s.stats.failed_signins, 1);
+            return jerr(StatusCode::FORBIDDEN, "That setup code isn't right. Check the HomeBox Server app.");
+        }
+    }
     if taken {
         return jerr(StatusCode::CONFLICT, "That user name is taken");
     }
@@ -733,13 +771,21 @@ async fn auth_register(State(s): St, Json(c): Json<Credentials>) -> Response {
     let Ok(Ok(hash)) = tokio::task::spawn_blocking(move || hash_password(&pw)).await else {
         return jerr(StatusCode::INTERNAL_SERVER_ERROR, "Couldn't protect the password");
     };
+    let mut first = false;
     if let Ok(mut a) = s.accounts.lock() {
         if a.users.iter().any(|u| u.name == name) {
             return jerr(StatusCode::CONFLICT, "That user name is taken");
         }
-        let owner = a.users.is_empty();
-        a.users.push(User { name: name.clone(), password_hash: hash, approved: owner, owner, created: now() });
+        // Decided under the lock, and only with the right setup code (checked above).
+        first = a.users.is_empty() && empty;
+        if a.users.is_empty() && !empty {
+            return jerr(StatusCode::CONFLICT, "Please try again");
+        }
+        a.users.push(User { name: name.clone(), password_hash: hash, approved: first, owner: first, created: now() });
         save_accounts(&s.data, &a);
+    }
+    if first {
+        let _ = std::fs::remove_file(s.data.join("setup.code"));
     }
     let _ = tokio::fs::create_dir_all(s.root.join(&name)).await;
     if first {
@@ -842,6 +888,7 @@ async fn admin_remove(State(s): St, axum::Extension(u): axum::Extension<UserCtx>
         a.tokens.retain(|t| t.user != name);
         save_accounts(&s.data, &a);
     }
+    s.revoke_links_of(&name);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -867,6 +914,7 @@ impl Srv {
             a.tokens.retain(|t| t.user != name);
             save_accounts(&self.data, &a);
         }
+        self.revoke_links_of(name);
         self.stats.event(format!("{name} was removed (files kept)"));
     }
 
@@ -971,8 +1019,8 @@ async fn list(State(s): St, axum::Extension(u): axum::Extension<UserCtx>, Query(
         while let Some(Ok(e)) = it.next() {
             let name = e.file_name().to_string_lossy().to_string();
             let rel = match e.path().strip_prefix(&root) {
-                Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                Err(_) => continue,
+                Ok(r) if !r.to_string_lossy().contains('\\') => r.to_string_lossy().to_string(),
+                _ => continue,
             };
             let top = rel.split('/').next().unwrap_or("").to_string();
             if rules::is_unsynced(&name) || e.file_type().is_symlink() || excluded.contains(&top) {
@@ -1385,7 +1433,26 @@ async fn links_revoke(State(s): St, axum::Extension(u): axum::Extension<UserCtx>
 }
 
 fn get_link(s: &Srv, id: &str) -> Option<Link> {
-    s.links.lock().ok()?.iter().find(|l| l.id == id && l.live()).cloned()
+    let l = s.links.lock().ok()?.iter().find(|l| l.id == id && l.live()).cloned()?;
+    let owner_ok = s.accounts.lock().ok()?.users.iter().any(|u| u.name == l.user && u.approved);
+    owner_ok.then_some(l)
+}
+
+impl Srv {
+    /// Turn off every share link of an account and end their visitors' sessions.
+    fn revoke_links_of(&self, user: &str) {
+        let mut ids = vec![];
+        if let Ok(mut l) = self.links.lock() {
+            for x in l.iter_mut().filter(|x| x.user == user) {
+                x.revoked = true;
+                ids.push(x.id.clone());
+            }
+        }
+        self.save_links();
+        if let Ok(mut m) = self.sessions.lock() {
+            m.retain(|_, (lid, _)| !ids.contains(lid));
+        }
+    }
 }
 
 fn session_ok(s: &Srv, id: &str, headers: &HeaderMap) -> bool {
@@ -1431,21 +1498,8 @@ fn mask_email(e: &str) -> String {
     }
 }
 
-async fn home_page(State(s): St) -> Response {
-    let users = s.accounts.lock().map(|a| a.users.len()).unwrap_or(0);
-    let next = if users == 0 {
-        "Open the HomeBox app, choose <b>Create an account</b> and type this address. The first account becomes the owner."
-    } else {
-        "Open the HomeBox app and sign in with your user name and password."
-    };
-    page(
-        "HomeBox Server",
-        &format!(
-            "<h1>{} is running</h1><p>{next}</p><p>Server ID:<br><code style=\"word-break:break-all\">{}</code></p>",
-            esc(&s.cfg.name),
-            esc(&s.node)
-        ),
-    )
+async fn home_page() -> Response {
+    page("HomeBox Server", "<h1>HomeBox Server</h1><p>Open the HomeBox app to sign in.</p>")
 }
 
 fn gone() -> Response {

@@ -6,6 +6,7 @@
 //!   homebox-server init --root /volume1/HomeBox [--port 8443] [--public-host my.ddns.net] [--name "UNAS Pro"]
 //!   homebox-server run                      serve (no open ports needed)
 //!   homebox-server id                       show the Server ID to type in the app
+//!   homebox-server setup-code               the code for creating the first (owner) account
 //!   homebox-server users                    list accounts
 //!   homebox-server approve --user anna      approve a waiting account
 //!   homebox-server remove --user anna       remove an account (files stay)
@@ -54,6 +55,10 @@ fn main() {
             }
         }
         "id" => homebox::server::server_id(&data).map(|id| println!("{id}")),
+        "setup-code" => {
+            println!("{}", homebox::server::setup_code(&data));
+            Ok(())
+        }
         "users" => {
             for u in homebox::server::list_users(&data) {
                 let state = if u.owner { "owner" } else if u.approved { "approved" } else { "waiting for approval" };
@@ -90,7 +95,7 @@ fn main() {
         }
         "run" => tokio::runtime::Runtime::new().map_err(|e| e.to_string()).and_then(|rt| rt.block_on(homebox::server::run(data))),
         _ => {
-            let help: Vec<String> = include_str!("homebox-server.rs").lines().take(14).map(|l| l.trim_start_matches("//!").to_string()).collect();
+            let help: Vec<String> = include_str!("homebox-server.rs").lines().take(15).map(|l| l.trim_start_matches("//!").to_string()).collect();
             println!("{}", help.join("\n"));
             Ok(())
         }

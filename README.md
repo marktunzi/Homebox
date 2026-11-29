@@ -20,7 +20,9 @@ HomeBox is two Mac apps:
 - Changes made while offline wait and sync later.
 - Uploads resume after an interruption (tus 1.0). Downloads resume with HTTP Range.
 - Accounts with a user name and password (Argon2id). The first account becomes the
-  owner, who approves everyone after that.
+  owner and needs the one-time setup code shown in the server app, so nobody else
+  can claim a new server. The owner approves everyone after that. Removing an
+  account signs out its devices and turns off its share links.
 - Share links with a password, an expiry date, revoking, and an optional email code.
 
 ## Connection and security
@@ -31,7 +33,9 @@ HomeBox is two Mac apps:
   Nothing has to be opened or forwarded on the router.
 - The **Server ID** is the server's public key, so a device can only ever connect to
   the real server. Traffic uses TLS 1.3.
-- At home the app finds the server by itself (broadcast on the local network).
+- At home the app lists servers it finds on the local network. Check that the ID
+  matches the one in the server app before you sign in. Paths from the other side
+  are checked, so they can never point outside the HomeBox folder.
 - Each device gets its own 256-bit sign-in token, stored in the macOS keychain.
 
 ## Build

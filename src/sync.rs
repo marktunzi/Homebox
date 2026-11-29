@@ -605,7 +605,7 @@ impl Engine {
         let mut deletes = vec![];
         for k in keys {
             let top = k.split('/').next().unwrap_or("");
-            if skip.contains(k) || rules::path_unsynced(k) || excluded.iter().any(|x| x == top) {
+            if skip.contains(k) || rules::path_unsynced(k) || excluded.iter().any(|x| x == top) || crate::proto::safe_rel(k).as_deref() != Some(k.as_str()) {
                 continue;
             }
             let lm = l.get(k);

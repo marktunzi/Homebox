@@ -26,7 +26,11 @@ fn start_server(port: u16) -> (PathBuf, PathBuf, Pairing) {
     std::thread::sleep(Duration::from_millis(800));
 
     // Sign up: the first account owns the server and is signed in at once.
-    let creds = |u: &str, pw: &str| Credentials { username: u.into(), password: pw.into(), device: "test".into() };
+    let code = homebox::server::setup_code(&data);
+    let creds = |u: &str, pw: &str| Credentials { username: u.into(), password: pw.into(), device: "test".into(), setup_code: code.clone() };
+    // Without the setup code nobody can claim a new server.
+    let mut probe = homebox::net::first_contact(&format!("127.0.0.1:{port}")).unwrap();
+    assert!(probe.account(true, &Credentials { username: "intruder".into(), password: "a long password".into(), device: "x".into(), setup_code: String::new() }).is_err());
     let mut first = homebox::net::first_contact(&format!("127.0.0.1:{port}")).unwrap();
     let short = first.account(true, &creds("mark", "short"));
     assert!(short.is_err(), "short passwords are refused");

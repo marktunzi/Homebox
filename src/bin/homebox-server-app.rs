@@ -465,12 +465,14 @@ impl App {
         let srv = self.stats.srv.lock().ok().and_then(|s| s.clone());
         let Some(srv) = srv else { return };
         let users = srv.users();
+        let data = self.data.clone();
         let storage = self.storage.lock().map(|s| s.clone()).unwrap_or_default();
         let mut approve = None;
         let mut remove = None;
         Self::card(ui, "People", |ui| {
             if users.is_empty() {
-                ui.label(RichText::new("No accounts yet. The first person to choose “Create an account” in HomeBox becomes the owner.").apple(12.0).color(TEXT_SUBTLE));
+                ui.label(RichText::new("No accounts yet. In HomeBox choose “Create an account” and type this setup code. That account becomes the owner.").apple(12.0).color(TEXT_SUBTLE));
+                ui.label(RichText::new(homebox::server::setup_code(&data)).apple(22.0).semibold().family(egui::FontFamily::Monospace));
             }
             for u in &users {
                 ui.horizontal(|ui| {

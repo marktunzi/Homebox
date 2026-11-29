@@ -366,7 +366,11 @@ impl Remote for HttpRemote {
 
     fn list(&mut self, excluded: &[String]) -> Result<HashMap<String, Meta>, String> {
         let v: Vec<Entry> = self.get_json(&format!("/v1/list?exclude={}", q(&excluded.join("\n"))))?;
-        Ok(v.into_iter().map(|e| (e.rel, e.meta)).collect())
+        // Never trust a path from the other side: only plain relative paths are kept.
+        Ok(v.into_iter()
+            .filter(|e| proto::safe_rel(&e.rel).as_deref() == Some(e.rel.as_str()) && !crate::rules::path_unsynced(&e.rel))
+            .map(|e| (e.rel, e.meta))
+            .collect())
     }
 
     fn stat(&mut self, rel: &str) -> Option<Meta> {

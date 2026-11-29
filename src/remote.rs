@@ -39,8 +39,15 @@ pub trait Remote: Send {
     }
 }
 
+/// `root/rel`, refusing anything that could leave `root` (`..`, `.`, empty or
+/// absolute parts): such a path maps to a name inside `.homebox-refused` instead.
 pub fn rel_to_path(root: &Path, rel: &str) -> PathBuf {
     let mut p = root.to_path_buf();
+    if crate::proto::safe_rel(rel).as_deref() != Some(rel) {
+        p.push(".homebox-refused");
+        p.push(crate::proto::sha256_hex(rel.as_bytes()));
+        return p;
+    }
     for part in rel.split('/') {
         p.push(part);
     }
@@ -222,5 +229,18 @@ impl Remote for FsRemote {
 
     fn describe(&self) -> String {
         "Folder".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paths_stay_inside() {
+        let root = Path::new("/tmp/hb-root");
+        assert_eq!(rel_to_path(root, "a/b.txt"), root.join("a").join("b.txt"));
+        for bad in ["../x", "a/../../x", "/etc/passwd", "a//b", "./a"] {
+            assert!(rel_to_path(root, bad).starts_with(root.join(".homebox-refused")), "{bad}");
+        }
     }
 }
