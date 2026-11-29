@@ -1,5 +1,8 @@
 # HomeBox
 
+> **Production status (2026-11-29):** HomeBox is a prototype with known data-integrity risks. **Do not use it as the sole copy of important files.** The audited production architecture, safety fixes and validation gates are tracked in [production roadmap](docs/PRODUCTION-ROADMAP.md), [architecture/security](docs/ARCHITECTURE-AND-SECURITY.md), [acceptance matrix](docs/ACCEPTANCE-MATRIX.md), [issue index](docs/ISSUE-INDEX.md) and [epic #1](https://github.com/marktunzi/Homebox/issues/1). The features below describe the **current prototype**, not release-approved production functionality.
+
+
 Your own synced cloud folder, kept on your own Mac mini at home.
 No cloud account and no open ports on your router.
 
