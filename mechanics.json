@@ -1,0 +1,230 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "panel width",
+   "group": "window",
+   "value": 400,
+   "unit": "px",
+   "source": "main/main.js trayDimensions"
+  },
+  {
+   "name": "panel height",
+   "group": "window",
+   "value": 600,
+   "unit": "px",
+   "source": "main/main.js trayDimensions"
+  },
+  {
+   "name": "pause short",
+   "group": "pause",
+   "value": 30,
+   "unit": "min",
+   "source": "trayView enum THIRTY_MINUTES"
+  },
+  {
+   "name": "pause hour",
+   "group": "pause",
+   "value": 60,
+   "unit": "min",
+   "source": "trayView enum ONE_HOUR"
+  },
+  {
+   "name": "until afternoon shown before hour",
+   "group": "pause",
+   "value": 13,
+   "unit": "h",
+   "source": "trayView renderer t<13"
+  },
+  {
+   "name": "until end of day shown before hour",
+   "group": "pause",
+   "value": 17,
+   "unit": "h",
+   "source": "trayView renderer t<17"
+  },
+  {
+   "name": "afternoon ends",
+   "group": "pause",
+   "value": 13,
+   "unit": "h",
+   "estimated": true
+  },
+  {
+   "name": "end of day ends",
+   "group": "pause",
+   "value": 17,
+   "unit": "h",
+   "estimated": true
+  },
+  {
+   "name": "tomorrow ends",
+   "group": "pause",
+   "value": 8,
+   "unit": "h next day",
+   "estimated": true
+  },
+  {
+   "name": "unsynced names",
+   "group": "sync rules",
+   "value": "icon\\r, .dropbox, .dropbox.attr, desktop.ini, .~*, ~*.tmp, ~$*, .DS_Store, .localized",
+   "source": "UNSYNCED_REGEX string 0x36f9634"
+  },
+  {
+   "name": "delayed names",
+   "group": "sync rules",
+   "value": ".tmp .bak .download .part .partial .$$$ .idlk ~ sw#### .xd.~tmp",
+   "source": "DELAYED_REGEX string 0x36f9634"
+  },
+  {
+   "name": "delayed file wait",
+   "group": "sync rules",
+   "value": 30,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "conflict name",
+   "group": "conflicts",
+   "value": "name (Device's conflicted copy YYYY-MM-DD).ext",
+   "source": "string 0x36d3908, sub_1803d68"
+  },
+  {
+   "name": "conflict copy limit",
+   "group": "conflicts",
+   "value": 100,
+   "estimated": true
+  },
+  {
+   "name": "hash block size",
+   "group": "content",
+   "value": 4194304,
+   "unit": "bytes",
+   "estimated": true
+  },
+  {
+   "name": "rescan interval",
+   "group": "sync rules",
+   "value": 10,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "deleted files kept in",
+   "group": "sync rules",
+   "value": ".homebox-deleted/YYYY-MM-DD on the NAS",
+   "estimated": true
+  },
+  {
+   "name": "primary colour",
+   "group": "style",
+   "value": "#0061fe",
+   "source": "dig-color__primary__base"
+  },
+  {
+   "name": "subtle background",
+   "group": "style",
+   "value": "#f7f5f2",
+   "source": "dig-color__background__subtle"
+  },
+  {
+   "name": "server port",
+   "group": "server",
+   "value": 8443,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original"
+  },
+  {
+   "name": "tus piece size",
+   "group": "server",
+   "value": 8388608,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "bytes"
+  },
+  {
+   "name": "unfinished upload kept",
+   "group": "server",
+   "value": 24,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "h"
+  },
+  {
+   "name": "email code valid",
+   "group": "links",
+   "value": 10,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "min"
+  },
+  {
+   "name": "wrong tries before lock",
+   "group": "links",
+   "value": 5,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original"
+  },
+  {
+   "name": "lock time",
+   "group": "links",
+   "value": 15,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "min"
+  },
+  {
+   "name": "link session",
+   "group": "links",
+   "value": 12,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "h"
+  },
+  {
+   "name": "reconnect attempt interval",
+   "group": "network",
+   "value": 60,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "s"
+  },
+  {
+   "name": "TLS version",
+   "group": "server",
+   "value": "1.3 only",
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original"
+  },
+  {
+   "name": "account password minimum",
+   "group": "accounts",
+   "value": 10,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "characters"
+  },
+  {
+   "name": "link password minimum",
+   "group": "links",
+   "value": 8,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original",
+   "unit": "characters"
+  },
+  {
+   "name": "wrong sign-ins before lock",
+   "group": "accounts",
+   "value": 5,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original"
+  },
+  {
+   "name": "waiting accounts limit",
+   "group": "accounts",
+   "value": 20,
+   "estimated": true,
+   "note": "HomeBox design choice; not in the original"
+  }
+ ]
+}

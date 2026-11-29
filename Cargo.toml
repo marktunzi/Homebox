@@ -1,0 +1,84 @@
+[package]
+name = "homebox"
+version = "0.2.0"
+edition = "2021"
+default-run = "homebox"
+
+[lib]
+name = "homebox"
+path = "src/lib.rs"
+
+# The desktop app (this Mac).
+[[bin]]
+name = "homebox"
+path = "src/main.rs"
+required-features = ["gui"]
+
+# HomeBox Server: the Mac app (run it on the Mac mini at home).
+[[bin]]
+name = "homebox-server-app"
+path = "src/bin/homebox-server-app.rs"
+required-features = ["gui"]
+
+# The same server without a window (command line).
+[[bin]]
+name = "homebox-server"
+path = "src/bin/homebox-server.rs"
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:egui", "dep:image", "dep:rfd", "dep:winit"]
+
+[dependencies]
+eframe = { version = "0.37", optional = true }
+egui = { version = "0.37", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+rfd = { version = "0.15", optional = true }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+chrono = "0.4"
+dirs = "6"
+filetime = "0.2"
+walkdir = "2"
+rand = "0.9"
+hex = "0.4"
+base64 = "0.22"
+bytes = "1"
+http = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "time", "sync", "fs", "net"] }
+futures-util = "0.3"
+tower = { version = "0.5", features = ["util"] }
+urlencoding = "2"
+
+# Secure transport: TLS 1.3 only, HTTP/3 over QUIC with an HTTP/1.1 over TCP fallback.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+hyper = { version = "1", features = ["client", "server", "http1"] }
+# Peer-to-peer QUIC with NAT traversal: no open ports on the NAS.
+iroh = { version = "1.5", default-features = false, features = ["tls-ring"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+
+# Server side.
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "query", "form", "json"] }
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+argon2 = "0.5"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "hostname"] }
+
+# On Linux (the NAS build) use BLAKE3's pure-Rust code so no C headers are needed.
+[target.'cfg(target_os = "linux")'.dependencies]
+blake3 = { version = "1", features = ["pure"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+winit = { version = "0.30", optional = true }
+
+[profile.release]
+opt-level = 3
