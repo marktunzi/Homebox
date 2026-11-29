@@ -133,6 +133,9 @@ struct App {
     tunnel: Arc<Mutex<Option<homebox::tunnel::Tunnel>>>,
     link_state: Arc<Mutex<LinkState>>,
     provider: Option<homebox::tunnel::Provider>,
+    /// Bumped whenever the server stops, so a tunnel that finishes starting
+    /// afterwards is closed instead of kept.
+    generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn data_dir() -> PathBuf {
@@ -196,6 +199,7 @@ impl App {
             tunnel: Default::default(),
             link_state: Arc::new(Mutex::new(LinkState::Off)),
             provider: homebox::tunnel::available().first().copied(),
+            generation: Default::default(),
         };
         if !app.cfg.root.trim().is_empty() {
             app.start();
@@ -240,6 +244,8 @@ impl App {
         *self.link_state.lock().unwrap() = LinkState::Starting;
         let port = self.cfg.share_port;
         let (tunnel, state, stats) = (self.tunnel.clone(), self.link_state.clone(), self.stats.clone());
+        let generation = self.generation.clone();
+        let my_gen = generation.load(Ordering::SeqCst);
         std::thread::spawn(move || {
             // Only point a tunnel at the share port once this server really holds it.
             let start = Instant::now();
@@ -251,15 +257,27 @@ impl App {
                 std::thread::sleep(Duration::from_millis(200));
             }
             let res = homebox::tunnel::Tunnel::start(provider, port);
+            let mut slot = tunnel.lock().unwrap();
+            let still_valid = generation.load(Ordering::SeqCst) == my_gen
+                && stats.share_ready.load(Ordering::SeqCst)
+                && *state.lock().unwrap() == LinkState::Starting;
             let next = match res {
-                Ok(t) => {
+                Ok(mut t) if still_valid => {
                     let s = LinkState::On(t.url.clone(), provider);
-                    *tunnel.lock().unwrap() = Some(t);
+                    if let Some(mut old) = slot.replace(t) {
+                        old.stop();
+                    }
                     s
+                }
+                Ok(mut t) => {
+                    // The server stopped meanwhile: never leave this tunnel open.
+                    t.stop();
+                    LinkState::Off
                 }
                 Err(e) => LinkState::Failed(e),
             };
             *state.lock().unwrap() = next;
+            drop(slot);
             if let Some(c) = ctx {
                 c.request_repaint();
             }
@@ -369,6 +387,8 @@ impl App {
     }
 
     fn stop(&mut self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.stats.share_ready.store(false, Ordering::SeqCst);
         // No tunnel may outlive the server it points at.
         if let Some(mut t) = self.tunnel.lock().unwrap().take() {
             t.stop();
@@ -391,6 +411,8 @@ impl App {
                 Some(Err(e)) => e.to_string(),
                 _ => "The server stopped".into(),
             };
+            self.generation.fetch_add(1, Ordering::SeqCst);
+            self.stats.share_ready.store(false, Ordering::SeqCst);
             if let Some(mut t) = self.tunnel.lock().unwrap().take() {
                 t.stop();
             }
