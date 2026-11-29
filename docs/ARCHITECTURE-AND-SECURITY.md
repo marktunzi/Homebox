@@ -11,6 +11,12 @@ Status: design baseline, NOT implemented. Depends on [PRODUCTION-ROADMAP.md](PRO
 5. **AI clients:** third-party, read-only OAuth subjects. Search/read may send selected file content to the connected AI provider. Never expose broad filesystem access.
 6. **Recipient browser:** not trusted. Share-link capability is narrowly scoped to a frozen snapshot.
 
+## Encryption and privacy choice
+
+The owner requires a secure connection, not explicitly a zero-knowledge storage system. **HomeBox sync and external gateway traffic is encrypted in transit**, and intermediary relays must not have access to the plaintext session. The **trusted HomeBox Core server can read file contents** so that server-side FTS indexing, previews and Secure Transfer work. This must be disclosed plainly to users: it is not end-to-end encrypted from the file owner against the HomeBox server.
+
+At-rest confidentiality is a separate architecture decision: define UNAS volume/storage encryption support, Core spool/SQLite/index encryption, backup encryption, key lifecycle and recovery. Never claim encrypted-at-rest protection until deployment tests verify it. A future client-only zero-knowledge mode would invalidate current server indexing and must be designed as an explicit alternate mode rather than implied.
+
 ## Authoritative server tables (minimum conceptual schema)
 
 - accounts(id, status, owner, password_verifier, created_at)
