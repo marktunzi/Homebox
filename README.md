@@ -24,6 +24,11 @@ HomeBox is two Mac apps:
   can claim a new server. The owner approves everyone after that. Removing an
   account signs out its devices and turns off its share links.
 - Share links with a password, an expiry date, revoking, and an optional email code.
+  Turn on **public links** in HomeBox Server and the links open from anywhere
+  through an outgoing tunnel, still with no open ports. It uses Tailscale Funnel
+  (fixed address, encrypted all the way to the Mac mini), or a Cloudflare quick
+  tunnel when Tailscale isn't installed. The tunnel only reaches the share pages,
+  never the sign-in or file API.
 
 ## Connection and security
 
@@ -54,7 +59,6 @@ for the sync rules.
 
 ## Known limits
 
-- Share links can only be opened from your home network, since no port is open.
 - Relaying uses n0's public relay servers. They only see encrypted data.
 - The apps aren't signed by Apple. The first time you open them, right-click and
   choose *Open*.

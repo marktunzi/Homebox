@@ -101,6 +101,14 @@ struct Storage {
 }
 
 #[derive(Clone, PartialEq)]
+enum LinkState {
+    Off,
+    Starting,
+    On(String, homebox::tunnel::Provider),
+    Failed(String),
+}
+
+#[derive(Clone, PartialEq)]
 enum State {
     Stopped,
     Running,
@@ -122,6 +130,9 @@ struct App {
     screenshot: Option<PathBuf>,
     shot_requested: bool,
     copied: Option<Instant>,
+    tunnel: Arc<Mutex<Option<homebox::tunnel::Tunnel>>>,
+    link_state: Arc<Mutex<LinkState>>,
+    provider: Option<homebox::tunnel::Provider>,
 }
 
 fn data_dir() -> PathBuf {
@@ -182,9 +193,15 @@ impl App {
             screenshot,
             shot_requested: false,
             copied: None,
+            tunnel: Default::default(),
+            link_state: Arc::new(Mutex::new(LinkState::Off)),
+            provider: homebox::tunnel::available().first().copied(),
         };
         if !app.cfg.root.trim().is_empty() {
             app.start();
+            if app.cfg.public_links && app.screenshot.is_none() {
+                app.start_links(None);
+            }
         }
         app
     }
@@ -212,6 +229,130 @@ impl App {
         self.rt = Some(rt);
         self.state = State::Running;
         self.last_scan = None;
+    }
+
+    /// Open share links to the internet through an outgoing tunnel (no open ports).
+    fn start_links(&mut self, ctx: Option<egui::Context>) {
+        let Some(provider) = self.provider else {
+            *self.link_state.lock().unwrap() = LinkState::Failed("Install Tailscale (recommended) or cloudflared first".into());
+            return;
+        };
+        *self.link_state.lock().unwrap() = LinkState::Starting;
+        let port = self.cfg.share_port;
+        let (tunnel, state) = (self.tunnel.clone(), self.link_state.clone());
+        std::thread::spawn(move || {
+            let res = homebox::tunnel::Tunnel::start(provider, port);
+            let next = match res {
+                Ok(t) => {
+                    let s = LinkState::On(t.url.clone(), provider);
+                    *tunnel.lock().unwrap() = Some(t);
+                    s
+                }
+                Err(e) => LinkState::Failed(e),
+            };
+            *state.lock().unwrap() = next;
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
+    }
+
+    fn stop_links(&mut self) {
+        if let Some(mut t) = self.tunnel.lock().unwrap().take() {
+            t.stop();
+        }
+        *self.link_state.lock().unwrap() = LinkState::Off;
+        if let Some(srv) = self.stats.srv.lock().ok().and_then(|s| s.clone()) {
+            let ip = homebox::stun::local_ips().first().map(|i| i.to_string()).unwrap_or_else(|| "localhost".into());
+            srv.set_public_base(&format!("https://{ip}:{}", self.cfg.port));
+        }
+    }
+
+    /// Keep share links pointing at the tunnel; notice when the tunnel stops.
+    fn sync_links(&mut self) {
+        let state = self.link_state.lock().unwrap().clone();
+        if let LinkState::On(url, _) = &state {
+            let alive = self.tunnel.lock().unwrap().as_mut().map(|t| t.running()).unwrap_or(false);
+            if !alive {
+                *self.link_state.lock().unwrap() = LinkState::Failed("The tunnel stopped. Turn public links on again.".into());
+                return;
+            }
+            if let Some(srv) = self.stats.srv.lock().ok().and_then(|s| s.clone()) {
+                if srv.public_base() != *url {
+                    srv.set_public_base(url);
+                }
+            }
+        }
+    }
+
+    fn links_card(&mut self, ui: &mut egui::Ui) {
+        let state = self.link_state.lock().unwrap().clone();
+        let mut turn_on = false;
+        let mut turn_off = false;
+        Self::card(ui, "Share links", |ui| {
+            match &state {
+                LinkState::On(url, p) => {
+                    ui.label(RichText::new("● Links open from anywhere").apple(13.0).semibold().color(SUCCESS));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(url).apple(12.0).family(egui::FontFamily::Monospace));
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(url.clone());
+                        }
+                    });
+                    let how = match p {
+                        homebox::tunnel::Provider::Tailscale => "Through Tailscale Funnel: an outgoing tunnel, encrypted all the way to this Mac. This address stays the same.",
+                        homebox::tunnel::Provider::Cloudflare => "Through a Cloudflare tunnel (outgoing). This address changes when the server restarts; links shown in HomeBox update by themselves. Install Tailscale for a fixed address that Cloudflare can't read.",
+                    };
+                    ui.label(RichText::new(how).apple(11.0).color(TEXT_SUBTLE));
+                    if ui.button("Turn off public links").clicked() {
+                        turn_off = true;
+                    }
+                }
+                LinkState::Starting => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Opening the tunnel…").apple(12.0).color(TEXT_SUBTLE));
+                    });
+                }
+                LinkState::Off | LinkState::Failed(_) => {
+                    if let LinkState::Failed(e) = &state {
+                        ui.label(RichText::new(e).apple(12.0).color(ALERT));
+                    }
+                    ui.label(
+                        RichText::new("Share links open on your home network now. Turn on public links so anyone with a link (and its password) can open it from anywhere — still without opening a port: this Mac starts an outgoing tunnel that only reaches the share pages, never the sign-in or file API.")
+                            .apple(12.0)
+                            .color(TEXT_SUBTLE),
+                    );
+                    ui.horizontal(|ui| {
+                        match self.provider {
+                            Some(p) => {
+                                if ui.add_enabled(self.state == State::Running, egui::Button::new(RichText::new(format!("Turn on public links ({})", p.name())).color(Color32::WHITE)).fill(PRIMARY)).clicked() {
+                                    turn_on = true;
+                                }
+                            }
+                            None => {
+                                if ui.button("Get Tailscale (free)").clicked() {
+                                    let _ = std::process::Command::new("/usr/bin/open").arg("https://tailscale.com/download/mac").spawn();
+                                }
+                                if ui.small_button("Check again").clicked() {
+                                    self.provider = homebox::tunnel::available().first().copied();
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        if turn_on {
+            self.cfg.public_links = true;
+            let _ = server::save_config(&self.data, &self.cfg);
+            self.start_links(Some(ui.ctx().clone()));
+        }
+        if turn_off {
+            self.cfg.public_links = false;
+            let _ = server::save_config(&self.data, &self.cfg);
+            self.stop_links();
+        }
     }
 
     fn stop(&mut self) {
@@ -278,6 +419,7 @@ impl App {
         self.frames += 1;
         self.check();
         self.scan_storage();
+        self.sync_links();
         let ctx = ui.ctx().clone();
         // Closing the window keeps the server running (minimise instead).
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.state == State::Running {
@@ -294,6 +436,8 @@ impl App {
                     self.setup(ui);
                 } else {
                     self.server_id(ui);
+                    ui.add_space(10.0);
+                    self.links_card(ui);
                     ui.add_space(10.0);
                     self.numbers(ui);
                     ui.add_space(10.0);
@@ -599,6 +743,9 @@ impl eframe::App for Shell {
     }
 
     fn on_exit(&mut self) {
+        if let Some(mut t) = self.0.tunnel.lock().unwrap().take() {
+            t.stop();
+        }
         self.0.stop();
     }
 }

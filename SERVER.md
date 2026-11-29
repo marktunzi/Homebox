@@ -40,7 +40,16 @@ HomeBox bestaat uit twee Mac-apps (in de map `dist/`):
 
 `./build-mac-apps.sh` maakt beide apps in `dist/`.
 
-## Beperking
+## Deellinks overal laten werken (zonder open poort)
 
-Deellinks werken voor bezoekers alleen op je eigen thuisnetwerk. Zonder open poort
-kan een browser van buitenaf de server niet bereiken.
+Zet in HomeBox Server bij **Share links** de optie **Turn on public links** aan. De Mac
+mini start dan zelf een uitgaande tunnel. Bezoekers komen alleen bij de
+deellinkpagina's, nooit bij het inloggen of bij je bestanden.
+
+- **Tailscale Funnel (aanrader).** Installeer de gratis Tailscale-app op de Mac mini
+  en log in. Je krijgt een vast adres, bijvoorbeeld `https://mac-mini.tail1234.ts.net`.
+  De versleuteling loopt helemaal door tot de Mac mini. Tailscale vraagt de eerste
+  keer om Funnel één keer toe te staan; de server-app laat de link daarvoor zien.
+- **Cloudflare-tunnel.** Die wordt gebruikt als `cloudflared` geïnstalleerd is en
+  Tailscale niet. Je hebt geen account nodig, maar het adres verandert bij elke
+  herstart, en Cloudflare kan het verkeer onderweg ontsleutelen.

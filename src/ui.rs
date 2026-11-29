@@ -845,6 +845,17 @@ impl App {
         if let Some(m) = &self.links_msg {
             ui.label(RichText::new(m).apple(11.5).color(ALERT));
         }
+        if let Some(first) = self.links.iter().find(|l| !l.revoked) {
+            let (text, col) = if link_is_public(&first.url) {
+                ("● Links open from anywhere", SUCCESS)
+            } else {
+                ("○ Links open on your home network only. Turn on “public links” in HomeBox Server to share with anyone.", WARNING)
+            };
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(text).apple(11.0).color(col)).wrap());
+            });
+        }
         if self.links.is_empty() {
             empty(ui, "No share links yet", "Share a file or folder with a password. Links expire and you can turn them off at any time.");
             return;
@@ -1531,4 +1542,13 @@ fn random_password() -> String {
         }
     }
     out
+}
+
+/// A link on a public tunnel address (not this home network).
+fn link_is_public(url: &str) -> bool {
+    let host = url.trim_start_matches("https://").split(['/', ':']).next().unwrap_or("");
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => !(ip.is_private() || ip.is_loopback() || ip.is_link_local()),
+        Err(_) => host != "localhost" && !host.ends_with(".local"),
+    }
 }

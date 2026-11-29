@@ -137,3 +137,12 @@ Signing in uses only a user name and password (HomeBox design, not from the orig
 | Ports on the router | none (no port forwarding, UPnP/port mapping switched off) |
 | Home discovery | UDP broadcast "HOMEBOX?" on port 8442, home network only |
 | Server app | HomeBox Server.app on the Mac mini: Server ID, live statistics, approvals, activity |
+
+## Public share links (round 7)
+
+| Rule | Value |
+|---|---|
+| Share pages for the tunnel | separate listener on 127.0.0.1:8444 with only /s/... routes |
+| Tunnel | Tailscale Funnel (fixed ts.net name) preferred; Cloudflare quick tunnel otherwise |
+| Ports on the router | still none (both tunnels are outgoing) |
+| Link address | follows the tunnel address live; falls back to the home address when off |

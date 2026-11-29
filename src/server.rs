@@ -53,11 +53,21 @@ pub struct Config {
     /// A fixed name or address for outside (e.g. a DDNS name). Found by STUN when empty.
     pub public_host: String,
     pub smtp: Smtp,
+    /// Port (this computer only) serving just the share pages to the tunnel.
+    #[serde(default = "default_share_port")]
+    pub share_port: u16,
+    /// Keep share links reachable from anywhere through an outgoing tunnel.
+    #[serde(default)]
+    pub public_links: bool,
+}
+
+fn default_share_port() -> u16 {
+    8444
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { name: "HomeBox server".into(), root: String::new(), port: 8443, public_host: String::new(), smtp: Smtp::default() }
+        Config { name: "HomeBox server".into(), root: String::new(), port: 8443, public_host: String::new(), smtp: Smtp::default(), share_port: 8444, public_links: false }
     }
 }
 
@@ -264,7 +274,7 @@ pub struct Srv {
     root: PathBuf,
     data: PathBuf,
     cfg: Config,
-    public_base: String,
+    public_base: Mutex<String>,
     links: Mutex<Vec<Link>>,
     uploads: tokio::sync::Mutex<HashMap<String, Upload>>,
     sessions: Mutex<HashMap<String, (String, i64)>>,
@@ -417,12 +427,14 @@ pub async fn run_with(data: PathBuf, stats: Arc<Stats>) -> Result<(), String> {
     std::fs::create_dir_all(root.join(".homebox/uploads")).map_err(|e| e.to_string())?;
     let (cert, key) = load_or_make_cert(&data)?;
 
-    let host = if !cfg.public_host.trim().is_empty() {
-        cfg.public_host.trim().to_string()
+    // Where share links point: the public tunnel address once it's up (the server
+    // app sets it), a fixed public name if configured, else this computer at home.
+    let public_base = if !cfg.public_host.trim().is_empty() {
+        format!("https://{}", cfg.public_host.trim().trim_start_matches("https://"))
     } else {
-        crate::stun::public_ip().map(|i| i.to_string()).unwrap_or_else(|| "localhost".into())
+        let ip = crate::stun::local_ips().first().map(|i| i.to_string()).unwrap_or_else(|| "localhost".into());
+        format!("https://{ip}:{}", cfg.port)
     };
-    let public_base = format!("https://{host}:{}", cfg.port);
     let mut uploads = HashMap::new();
     if let Ok(rd) = std::fs::read_dir(root.join(".homebox/uploads")) {
         for e in rd.flatten() {
@@ -447,7 +459,7 @@ pub async fn run_with(data: PathBuf, stats: Arc<Stats>) -> Result<(), String> {
         root,
         links: Mutex::new(read_json(&data.join("links.json"))),
         data: data.clone(),
-        public_base,
+        public_base: Mutex::new(public_base),
         cfg: cfg.clone(),
         uploads: tokio::sync::Mutex::new(uploads),
         sessions: Mutex::new(HashMap::new()),
@@ -535,11 +547,21 @@ pub async fn run_with(data: PathBuf, stats: Arc<Stats>) -> Result<(), String> {
         }
     });
 
+    // Share pages only (no sign-in, no file API), on this computer only, for the
+    // outgoing tunnel that makes links open from anywhere without open ports.
+    let share_app = share_router(srv.clone());
+    let share_port = cfg.share_port;
+    tokio::spawn(async move {
+        if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", share_port)).await {
+            let _ = axum::serve(l, share_app).await;
+        }
+    });
+
     // HTTP/1.1 + HTTP/2 over TCP (fallback when UDP is blocked).
     let tcfg = crate::tls::server_config(&cert, &key, &[b"h2", b"http/1.1"])?;
     let rcfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tcfg));
     eprintln!("HomeBox server: serving {} on port {} (TCP and UDP)", cfg.root, cfg.port);
-    eprintln!("Share links start with {}", srv.public_base);
+    eprintln!("Share links start with {}", srv.public_base());
     axum_server::bind_rustls(addr, rcfg).serve(app.into_make_service()).await.map_err(|e| e.to_string())
 }
 
@@ -671,6 +693,23 @@ where
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(f(tx));
     futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx))
+}
+
+/// Only the share-link pages, for the public tunnel.
+pub fn share_router(srv: Arc<Srv>) -> Router {
+    Router::new()
+        .route("/s/{id}", get(share_page))
+        .route("/s/{id}/unlock", post(share_unlock))
+        .route("/s/{id}/code", post(share_code))
+        .route("/s/{id}/dl", get(share_download))
+        .with_state(srv)
+        .layer(axum::middleware::map_response(|mut r: Response| async move {
+            let h = r.headers_mut();
+            h.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000"));
+            h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+            r
+        }))
 }
 
 pub fn router(srv: Arc<Srv>, port: u16) -> Router {
@@ -934,6 +973,17 @@ async fn admin_remove(State(s): St, axum::Extension(u): axum::Extension<UserCtx>
 }
 
 impl Srv {
+    pub fn public_base(&self) -> String {
+        self.public_base.lock().map(|b| b.clone()).unwrap_or_default()
+    }
+
+    /// Point share links at a public address (the tunnel), or back home.
+    pub fn set_public_base(&self, base: &str) {
+        if let Ok(mut b) = self.public_base.lock() {
+            *b = base.trim_end_matches('/').to_string();
+        }
+    }
+
     pub fn users(&self) -> Vec<UserView> {
         self.accounts
             .lock()
@@ -1021,7 +1071,7 @@ impl Srv {
     fn view(&self, l: &Link) -> LinkView {
         LinkView {
             id: l.id.clone(),
-            url: format!("{}/s/{}", self.public_base, l.id),
+            url: format!("{}/s/{}", self.public_base(), l.id),
             path: l.path.clone(),
             dir: l.dir,
             expires: l.expires,
