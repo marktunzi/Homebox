@@ -88,7 +88,10 @@ pub fn safe_rel(rel: &str) -> Option<String> {
     if rel.is_empty() || rel.contains('\0') || rel.contains('\\') {
         return None;
     }
-    let ok = rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
+    let ok = rel.split('/').all(|p| {
+        let mut c = std::path::Path::new(p).components();
+        !p.is_empty() && matches!((c.next(), c.next()), (Some(std::path::Component::Normal(_)), None))
+    });
     ok.then(|| rel.to_string())
 }
 

@@ -51,6 +51,12 @@ pub fn rel_to_path(root: &Path, rel: &str) -> PathBuf {
     for part in rel.split('/') {
         p.push(part);
     }
+    if !p.starts_with(root) {
+        let mut r = root.to_path_buf();
+        r.push(".homebox-refused");
+        r.push(crate::proto::sha256_hex(rel.as_bytes()));
+        return r;
+    }
     p
 }
 

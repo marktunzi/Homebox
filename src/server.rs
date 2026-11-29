@@ -133,16 +133,34 @@ pub fn setup_code(data: &Path) -> String {
             return c.trim().to_string();
         }
     }
+    new_setup_code(data)
+}
+
+/// Make a fresh setup code: 12 characters from 32 symbols (60 bits), private file.
+fn new_setup_code(data: &Path) -> String {
     const CH: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let code: String = (0..8).map(|i| if i == 4 { '-' } else { CH[rand::random_range(0..CH.len())] as char }).collect();
+    let raw: String = (0..12).map(|_| CH[rand::random_range(0..CH.len())] as char).collect();
+    let code = format!("{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12]);
     let _ = std::fs::create_dir_all(data);
-    let _ = std::fs::write(&p, &code);
+    let p = data.join("setup.code");
+    let _ = std::fs::remove_file(&p);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut f) = opts.open(&p) {
+        use std::io::Write;
+        let _ = f.write_all(code.as_bytes());
     }
     code
+}
+
+/// Compare without stopping at the first difference.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -751,13 +769,27 @@ async fn auth_register(State(s): St, Json(c): Json<Credentials>) -> Response {
         .map(|a| (a.users.iter().any(|u| u.name == name), a.users.is_empty(), a.users.iter().filter(|u| !u.approved).count()))
         .unwrap_or((true, false, 0));
     if empty {
+        let locked = s.login_fails.lock().map(|m| m.get(" setup").map(|(n, until)| *n >= MAX_FAILS && *until > now()).unwrap_or(false)).unwrap_or(false);
+        if locked {
+            return jerr(StatusCode::TOO_MANY_REQUESTS, "Too many wrong setup codes. Wait 15 minutes; the server app shows a new code.");
+        }
         let want = setup_code(&s.data);
         let got = c.setup_code.trim().to_uppercase();
         if got.is_empty() {
             return jerr(StatusCode::FORBIDDEN, "This is a new server: type the setup code shown in the HomeBox Server app to create the owner account");
         }
-        if got != want {
+        if !same_secret(&got, &want) {
             Stats::add(&s.stats.failed_signins, 1);
+            if let Ok(mut m) = s.login_fails.lock() {
+                let e = m.entry(" setup".into()).or_insert((0, 0));
+                e.0 += 1;
+                if e.0 >= MAX_FAILS {
+                    // Lock for a while and replace the code, so guessing gets nowhere.
+                    e.1 = now() + LOCK_MINUTES * 60;
+                    new_setup_code(&s.data);
+                    s.stats.event("Several wrong setup codes: a new code was made");
+                }
+            }
             return jerr(StatusCode::FORBIDDEN, "That setup code isn't right. Check the HomeBox Server app.");
         }
     }
