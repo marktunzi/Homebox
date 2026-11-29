@@ -769,29 +769,38 @@ async fn auth_register(State(s): St, Json(c): Json<Credentials>) -> Response {
         .map(|a| (a.users.iter().any(|u| u.name == name), a.users.is_empty(), a.users.iter().filter(|u| !u.approved).count()))
         .unwrap_or((true, false, 0));
     if empty {
-        let locked = s.login_fails.lock().map(|m| m.get(" setup").map(|(n, until)| *n >= MAX_FAILS && *until > now()).unwrap_or(false)).unwrap_or(false);
-        if locked {
-            return jerr(StatusCode::TOO_MANY_REQUESTS, "Too many wrong setup codes. Wait 15 minutes; the server app shows a new code.");
-        }
         let want = setup_code(&s.data);
         let got = c.setup_code.trim().to_uppercase();
         if got.is_empty() {
             return jerr(StatusCode::FORBIDDEN, "This is a new server: type the setup code shown in the HomeBox Server app to create the owner account");
         }
+        // A correct code always works (also during a lock: the code was replaced, so
+        // only someone who can see the server app knows it). Wrong codes are throttled.
         if !same_secret(&got, &want) {
             Stats::add(&s.stats.failed_signins, 1);
+            let mut locked = false;
             if let Ok(mut m) = s.login_fails.lock() {
                 let e = m.entry(" setup".into()).or_insert((0, 0));
-                e.0 += 1;
-                if e.0 >= MAX_FAILS {
-                    // Lock for a while and replace the code, so guessing gets nowhere.
-                    e.1 = now() + LOCK_MINUTES * 60;
-                    new_setup_code(&s.data);
-                    s.stats.event("Several wrong setup codes: a new code was made");
+                if e.1 != 0 && e.1 <= now() {
+                    *e = (0, 0); // the last lock is over: start counting again
                 }
+                if e.1 > now() {
+                    locked = true;
+                } else {
+                    e.0 += 1;
+                    if e.0 >= MAX_FAILS {
+                        e.1 = now() + LOCK_MINUTES * 60;
+                        new_setup_code(&s.data);
+                        s.stats.event("Several wrong setup codes: a new code was made");
+                    }
+                }
+            }
+            if locked {
+                return jerr(StatusCode::TOO_MANY_REQUESTS, "Too many wrong setup codes. The server app shows a new code.");
             }
             return jerr(StatusCode::FORBIDDEN, "That setup code isn't right. Check the HomeBox Server app.");
         }
+        s.login_fails.lock().map(|mut m| m.remove(" setup")).ok();
     }
     if taken {
         return jerr(StatusCode::CONFLICT, "That user name is taken");
