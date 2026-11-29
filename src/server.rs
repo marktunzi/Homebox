@@ -243,6 +243,8 @@ struct Upload {
 pub struct Stats {
     pub started: Mutex<Option<std::time::Instant>>,
     pub online: std::sync::atomic::AtomicBool,
+    /// The share pages are being served by this server on the share port.
+    pub share_ready: std::sync::atomic::AtomicBool,
     pub requests: std::sync::atomic::AtomicU64,
     pub bytes_in: std::sync::atomic::AtomicU64,
     pub bytes_out: std::sync::atomic::AtomicU64,
@@ -549,12 +551,16 @@ pub async fn run_with(data: PathBuf, stats: Arc<Stats>) -> Result<(), String> {
 
     // Share pages only (no sign-in, no file API), on this computer only, for the
     // outgoing tunnel that makes links open from anywhere without open ports.
+    // The port must really be ours before a tunnel may point at it.
     let share_app = share_router(srv.clone());
-    let share_port = cfg.share_port;
+    let share_listener = tokio::net::TcpListener::bind(("127.0.0.1", cfg.share_port))
+        .await
+        .map_err(|e| format!("Port {} for share links is in use ({e})", cfg.share_port))?;
+    stats.share_ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    let st = stats.clone();
     tokio::spawn(async move {
-        if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", share_port)).await {
-            let _ = axum::serve(l, share_app).await;
-        }
+        let _ = axum::serve(share_listener, share_app).await;
+        st.share_ready.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 
     // HTTP/1.1 + HTTP/2 over TCP (fallback when UDP is blocked).

@@ -199,9 +199,6 @@ impl App {
         };
         if !app.cfg.root.trim().is_empty() {
             app.start();
-            if app.cfg.public_links && app.screenshot.is_none() {
-                app.start_links(None);
-            }
         }
         app
     }
@@ -229,6 +226,9 @@ impl App {
         self.rt = Some(rt);
         self.state = State::Running;
         self.last_scan = None;
+        if self.cfg.public_links && self.screenshot.is_none() && self.tunnel.lock().unwrap().is_none() && *self.link_state.lock().unwrap() == LinkState::Off {
+            self.start_links(None);
+        }
     }
 
     /// Open share links to the internet through an outgoing tunnel (no open ports).
@@ -239,8 +239,17 @@ impl App {
         };
         *self.link_state.lock().unwrap() = LinkState::Starting;
         let port = self.cfg.share_port;
-        let (tunnel, state) = (self.tunnel.clone(), self.link_state.clone());
+        let (tunnel, state, stats) = (self.tunnel.clone(), self.link_state.clone(), self.stats.clone());
         std::thread::spawn(move || {
+            // Only point a tunnel at the share port once this server really holds it.
+            let start = Instant::now();
+            while !stats.share_ready.load(Ordering::SeqCst) {
+                if start.elapsed() > Duration::from_secs(30) {
+                    *state.lock().unwrap() = LinkState::Failed("The server isn't ready to share links".into());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
             let res = homebox::tunnel::Tunnel::start(provider, port);
             let next = match res {
                 Ok(t) => {
@@ -272,8 +281,12 @@ impl App {
     fn sync_links(&mut self) {
         let state = self.link_state.lock().unwrap().clone();
         if let LinkState::On(url, _) = &state {
-            let alive = self.tunnel.lock().unwrap().as_mut().map(|t| t.running()).unwrap_or(false);
+            let alive = self.tunnel.lock().unwrap().as_mut().map(|t| t.running()).unwrap_or(false)
+                && self.stats.share_ready.load(Ordering::SeqCst);
             if !alive {
+                if let Some(mut t) = self.tunnel.lock().unwrap().take() {
+                    t.stop();
+                }
                 *self.link_state.lock().unwrap() = LinkState::Failed("The tunnel stopped. Turn public links on again.".into());
                 return;
             }
@@ -356,6 +369,13 @@ impl App {
     }
 
     fn stop(&mut self) {
+        // No tunnel may outlive the server it points at.
+        if let Some(mut t) = self.tunnel.lock().unwrap().take() {
+            t.stop();
+        }
+        if !matches!(*self.link_state.lock().unwrap(), LinkState::Off) {
+            *self.link_state.lock().unwrap() = LinkState::Off;
+        }
         if let Some(rt) = self.rt.take() {
             rt.shutdown_background();
         }
@@ -371,7 +391,11 @@ impl App {
                 Some(Err(e)) => e.to_string(),
                 _ => "The server stopped".into(),
             };
-            let msg = if msg.contains("in use") { "Another program already uses port 8443 on this Mac".into() } else { msg };
+            if let Some(mut t) = self.tunnel.lock().unwrap().take() {
+                t.stop();
+            }
+            *self.link_state.lock().unwrap() = LinkState::Off;
+            let msg = if msg.contains("in use") && !msg.contains("share links") { "Another program already uses port 8443 on this Mac".into() } else { msg };
             if let Some(rt) = self.rt.take() {
                 rt.shutdown_background();
             }

@@ -16,6 +16,7 @@ fn start_server(port: u16) -> (PathBuf, PathBuf, Pairing) {
     let mut c = homebox::server::Config::default();
     c.root = root.to_string_lossy().to_string();
     c.port = port;
+    c.share_port = port + 1000;
     c.public_host = "127.0.0.1".into();
     homebox::server::save_config(&data, &c).unwrap();
     let d2 = data.clone();

@@ -107,18 +107,49 @@ impl Tunnel {
             Provider::Tailscale => {
                 let ts = tailscale_path().ok_or("Tailscale isn't installed")?;
                 let name = tailscale_name()?;
+                // Clear anything left from an earlier run, then run Funnel as our own
+                // child process: it ends when HomeBox Server stops.
+                let _ = run(Command::new(&ts).args(["funnel", "reset"]), Duration::from_secs(10));
                 let target = format!("http://127.0.0.1:{port}");
-                let (ok, out) = run(Command::new(&ts).args(["funnel", "--bg", &target]), Duration::from_secs(30))?;
-                if !ok || out.to_lowercase().contains("not enabled") {
-                    // Tailscale explains how to switch Funnel on for this computer (one click).
-                    let link = out.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com")).unwrap_or("");
-                    return Err(if link.is_empty() {
-                        format!("Tailscale Funnel couldn't start: {}", out.trim())
-                    } else {
-                        format!("Allow Funnel for this computer once at {link}, then try again")
+                let mut child = Command::new(&ts)
+                    .args(["funnel", &target])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                let out: Arc<Mutex<String>> = Default::default();
+                for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+                    let o = out.clone();
+                    std::thread::spawn(move || {
+                        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                            if let Ok(mut o) = o.lock() {
+                                o.push_str(&line);
+                                o.push('\n');
+                            }
+                        }
                     });
                 }
-                Ok(Tunnel { provider, url: format!("https://{name}"), child: None })
+                let start = Instant::now();
+                loop {
+                    let text = out.lock().map(|o| o.clone()).unwrap_or_default();
+                    if let Ok(Some(_)) = child.try_wait() {
+                        let link = text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com")).unwrap_or("");
+                        return Err(if link.is_empty() {
+                            format!("Tailscale Funnel couldn't start: {}", text.trim())
+                        } else {
+                            format!("Allow Funnel for this computer once at {link}, then try again")
+                        });
+                    }
+                    if text.to_lowercase().contains("not enabled") {
+                        let _ = child.kill();
+                        let link = text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com")).unwrap_or("the Tailscale admin page");
+                        return Err(format!("Allow Funnel for this computer once at {link}, then try again"));
+                    }
+                    if text.contains("Available on the internet") || start.elapsed() > Duration::from_secs(8) {
+                        return Ok(Tunnel { provider, url: format!("https://{name}"), child: Some(child) });
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
             }
             Provider::Cloudflare => {
                 let cf = cloudflared_path().ok_or("cloudflared isn't installed")?;
@@ -165,7 +196,7 @@ impl Tunnel {
     pub fn running(&mut self) -> bool {
         match &mut self.child {
             Some(c) => matches!(c.try_wait(), Ok(None)),
-            None => true,
+            None => false,
         }
     }
 
